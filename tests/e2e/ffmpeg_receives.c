@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* librtp writes an L16 stream that uses every header feature: 0 to 15 CSRCs, one-byte,
- * two-byte, and empty header extensions, padding up to 255 bytes, payloads built in place, and
+ * two-byte, and empty header extensions, padding up to 228 bytes, headers written on their own, and
  * sequence numbers and timestamps that wrap. ffmpeg receives it over UDP and decodes it to raw
  * samples. The test passes when ffmpeg's samples equal the payload bytes that were sent, which
  * needs every CSRC list, extension, and padding to be skipped exactly.
@@ -89,57 +89,49 @@ static size_t write_packet(size_t index, uint8_t *datagram, size_t capacity)
     static const uint32_t csrcs[RTP_MAX_CSRC_COUNT] = {
         1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 0xffffffffu,
     };
-    const rtp_extension_element one_byte[] = {{audio, 1u, 1u}, {audio + 1u, 16u, 14u}};
-    const rtp_extension_element two_byte[] = {{NULL, 0u, 1u}, {audio, 255u, 255u}};
+    const rtp_extension_element one_byte[] = {{1u, audio, 1u}, {14u, audio + 1u, 16u}};
+    const rtp_extension_element two_byte[] = {{1u, NULL, 0u}, {255u, audio, 255u}};
     const uint8_t *payload = audio + index * PAYLOAD_SIZE;
-    uint8_t extension[300];
-    rtp_packet packet = {0};
+    rtp_header header = {0};
     size_t written = 0u;
 
-    packet.csrcs = csrcs;
-    packet.csrc_count = (uint8_t)(index % (RTP_MAX_CSRC_COUNT + 1u));
-    packet.sequence_number = (uint16_t)(65520u + index);
-    packet.timestamp = 0xffffff00u + (uint32_t)(index * SAMPLES_PER_PACKET);
-    packet.ssrc = 0x4c525450u;
-    packet.payload_type = PAYLOAD_TYPE;
-    packet.marker = (uint8_t)(index % 5u == 0u);
-    packet.padding_size = (uint8_t)(index * 37u % 256u);
+    header.csrcs = csrcs;
+    header.csrc_count = (uint8_t)(index % (RTP_MAX_CSRC_COUNT + 1u));
+    header.sequence_number = (uint16_t)(65520u + index);
+    header.timestamp = 0xffffff00u + (uint32_t)(index * SAMPLES_PER_PACKET);
+    header.ssrc = 0x4c525450u;
+    header.payload_type = PAYLOAD_TYPE;
+    header.marker = (uint8_t)(index % 5u == 0u);
     switch (index % 4u)
     {
     case 1u:
-        packet.extension_profile = RTP_EXTENSION_PROFILE_ONE_BYTE;
-        assert(rtp_extension_write(packet.extension_profile, one_byte, 2u, extension,
-                                   sizeof(extension), &packet.extension_size) == RTP_STATUS_OK);
+        header.extension_profile = RTP_EXTENSION_PROFILE_ONE_BYTE;
+        header.extension_elements = one_byte;
+        header.extension_element_count = 2u;
         break;
     case 2u:
-        packet.extension_profile = (uint16_t)(RTP_EXTENSION_PROFILE_TWO_BYTE | (index & 0x0fu));
-        assert(rtp_extension_write(packet.extension_profile, two_byte, 2u, extension,
-                                   sizeof(extension), &packet.extension_size) == RTP_STATUS_OK);
+        header.extension_profile = (uint16_t)(RTP_EXTENSION_PROFILE_TWO_BYTE | (index & 0x0fu));
+        header.extension_elements = two_byte;
+        header.extension_element_count = 2u;
         break;
     case 3u:
-        packet.extension_profile = RTP_EXTENSION_PROFILE_ONE_BYTE;
+        header.extension_profile = RTP_EXTENSION_PROFILE_ONE_BYTE;
         break;
     default:
         break;
     }
-    packet.extension_present = (uint8_t)(index % 4u != 0u);
-    packet.extension_data = extension;
-    packet.payload_size = PAYLOAD_SIZE;
+    header.extension_present = (uint8_t)(index % 4u != 0u);
     if (index % 2u == 1u)
     {
-        /* Built in place, behind the header. */
-        size_t header_size = 0u;
-
-        assert(rtp_packet_header_size(&packet, &header_size) == RTP_STATUS_OK);
-        assert(header_size + PAYLOAD_SIZE <= capacity);
-        memcpy(datagram + header_size, payload, PAYLOAD_SIZE);
-        packet.payload = datagram + header_size;
+        /* Only the header comes from librtp, as in a sender that keeps the payload elsewhere. */
+        assert(rtp_header_write(&header, datagram, capacity, &written) == RTP_STATUS_OK);
+        assert(capacity - written >= PAYLOAD_SIZE);
+        memcpy(datagram + written, payload, PAYLOAD_SIZE);
+        return written + PAYLOAD_SIZE;
     }
-    else
-    {
-        packet.payload = payload;
-    }
-    assert(rtp_packet_write(&packet, datagram, capacity, &written) == RTP_STATUS_OK);
+    header.padding_size = (uint8_t)(index * 37u % 256u);
+    assert(rtp_packet_write(&header, payload, PAYLOAD_SIZE, datagram, capacity, &written) ==
+           RTP_STATUS_OK);
     return written;
 }
 

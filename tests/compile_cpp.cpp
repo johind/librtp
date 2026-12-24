@@ -3,11 +3,11 @@
 
 int main()
 {
-    rtp_packet packet{};
-    size_t packet_size = 0u;
+    rtp_header header{};
+    size_t header_size = 0u;
 
-    return rtp_packet_size(&packet, &packet_size) == RTP_STATUS_OK &&
-                   packet_size == RTP_FIXED_HEADER_SIZE
+    return rtp_header_size(&header, &header_size) == RTP_STATUS_OK &&
+                   header_size == RTP_FIXED_HEADER_SIZE
                ? 0
                : 1;
 }
