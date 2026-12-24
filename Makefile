@@ -13,15 +13,13 @@ FUZZ_CC ?= $(LLVM_BIN)clang
 # no limit.
 FUZZ_SECONDS ?= 30
 
-DEV_OPTIONS := -DRTP_CLANG_TIDY="$(CLANG_TIDY)"
-
 .PHONY: check configure build test test-sanitizers test-shared format format-check \
 	static-analysis fuzz clean
 
 check: test test-shared format-check static-analysis
 
 configure:
-	$(CMAKE) --preset dev $(DEV_OPTIONS)
+	$(CMAKE) --preset dev -DRTP_CLANG_TIDY="$(CLANG_TIDY)"
 
 build: configure
 	$(CMAKE) --build --preset dev
@@ -30,7 +28,7 @@ test: build
 	$(CTEST) --preset dev
 
 test-sanitizers:
-	$(CMAKE) --preset sanitizer $(DEV_OPTIONS)
+	$(CMAKE) --preset sanitizer
 	$(CMAKE) --build --preset sanitizer
 	$(CTEST) --preset sanitizer
 

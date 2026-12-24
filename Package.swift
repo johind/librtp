@@ -4,7 +4,6 @@ import PackageDescription
 
 let package = Package(
     name: "librtp",
-    platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "CRTP", targets: ["CRTP"])
     ],
@@ -14,6 +13,7 @@ let package = Package(
             path: ".",
             sources: ["src"],
             publicHeadersPath: "include"
-        )
+        ),
+        .testTarget(name: "CRTPTests", dependencies: ["CRTP"], path: "tests/swift"),
     ]
 )

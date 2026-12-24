@@ -153,38 +153,37 @@ static void expected_line(const dissect_case *packet, char *line, size_t capacit
 
 static size_t write_case(const dissect_case *description, uint8_t *output, size_t capacity)
 {
-    uint8_t extension[1024];
-    rtp_packet packet = {0};
+    rtp_header header = {0};
+    const uint8_t *payload = bytes;
     size_t written = 0u;
 
-    packet.csrcs = csrcs;
-    packet.csrc_count = description->csrc_count;
-    packet.payload_size = description->payload_size;
-    packet.payload = bytes;
-    packet.timestamp = description->timestamp;
-    packet.ssrc = description->ssrc;
-    packet.sequence_number = description->sequence_number;
-    packet.payload_type = description->payload_type;
-    packet.marker = description->marker;
-    packet.padding_size = description->padding_size;
+    header.csrcs = csrcs;
+    header.csrc_count = description->csrc_count;
+    header.timestamp = description->timestamp;
+    header.ssrc = description->ssrc;
+    header.sequence_number = description->sequence_number;
+    header.payload_type = description->payload_type;
+    header.marker = description->marker;
+    header.padding_size = description->padding_size;
     if (description->extension_profile != 0u)
     {
-        packet.extension_present = 1u;
-        packet.extension_profile = description->extension_profile;
-        packet.extension_data = extension;
-        assert(rtp_extension_write(description->extension_profile, description->elements,
-                                   description->element_count, extension, sizeof(extension),
-                                   &packet.extension_size) == RTP_STATUS_OK);
+        header.extension_present = 1u;
+        header.extension_profile = description->extension_profile;
+        header.extension_elements = description->elements;
+        header.extension_element_count = description->element_count;
     }
     if (description->in_place)
     {
+        /* The payload is already behind the header, where rtp_header_size says it starts. */
         size_t header_size = 0u;
 
-        assert(rtp_packet_header_size(&packet, &header_size) == RTP_STATUS_OK);
+        assert(rtp_header_size(&header, &header_size) == RTP_STATUS_OK);
+        assert(header_size + description->payload_size <= capacity);
+        payload = output + header_size;
         memcpy(output + header_size, bytes, description->payload_size);
-        packet.payload = output + header_size;
     }
-    assert(rtp_packet_write(&packet, output, capacity, &written) == RTP_STATUS_OK);
+    assert(rtp_packet_write(&header, payload, description->payload_size, output, capacity,
+                            &written) == RTP_STATUS_OK);
     return written;
 }
 
@@ -233,12 +232,12 @@ static void write_record(FILE *file, uint32_t second, const uint8_t *packet, siz
 int main(int argc, char **argv)
 {
     const rtp_extension_element one_byte[] = {
-        {bytes + 10u, 1u, 1u}, {bytes + 20u, 16u, RTP_EXTENSION_ONE_BYTE_MAX_ID}, {bytes, 3u, 7u}};
+        {1u, bytes + 10u, 1u}, {RTP_EXTENSION_ONE_BYTE_MAX_ID, bytes + 20u, 16u}, {7u, bytes, 3u}};
     const rtp_extension_element two_byte[] = {
-        {NULL, 0u, 1u},
-        {bytes + 3u, 2u, 15u},
-        {bytes, RTP_EXTENSION_TWO_BYTE_MAX_ELEMENT_SIZE, 255u}};
-    const rtp_extension_element single[] = {{bytes + 99u, 4u, 2u}};
+        {1u, NULL, 0u},
+        {15u, bytes + 3u, 2u},
+        {255u, bytes, RTP_EXTENSION_TWO_BYTE_MAX_ELEMENT_SIZE}};
+    const rtp_extension_element single[] = {{2u, bytes + 99u, 4u}};
     const dissect_case cases[] = {
         /* Every field zero, and a one-byte payload. */
         {NULL, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},

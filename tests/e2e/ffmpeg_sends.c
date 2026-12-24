@@ -128,7 +128,7 @@ int main(int argc, char **argv)
         const rtp_status status = rtp_packet_parse(datagram, datagram_sizes[index], &view);
 
         /* RTCP sender reports and the like: second octet 200-204 (RFC 3550 Section 12). */
-        if (status == RTP_STATUS_FIELD_OUT_OF_RANGE)
+        if (status == RTP_STATUS_RESERVED_PAYLOAD_TYPE)
         {
             assert(datagram[1] >= 200u && datagram[1] <= 204u);
             ++rtcp_count;

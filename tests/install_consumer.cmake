@@ -1,5 +1,5 @@
-if(NOT DEFINED SOURCE_DIR OR NOT DEFINED BUILD_DIR)
-    message(FATAL_ERROR "SOURCE_DIR and BUILD_DIR are required")
+if(NOT DEFINED SOURCE_DIR OR NOT DEFINED BUILD_DIR OR NOT DEFINED VERSION)
+    message(FATAL_ERROR "SOURCE_DIR, BUILD_DIR, and VERSION are required")
 endif()
 
 set(INSTALL_DIR "${BUILD_DIR}/rtp-install-consumer")
@@ -25,7 +25,7 @@ execute_process(
             -S "${SOURCE_DIR}/tests/cmake-consumer"
             -B "${CONSUMER_BUILD_DIR}"
             "-DCMAKE_PREFIX_PATH=${INSTALL_DIR}"
-            -DBUILD_TESTING=OFF
+            "-DRTP_VERSION=${VERSION}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error
@@ -42,4 +42,17 @@ execute_process(
 )
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Consumer build failed:\n${output}\n${error}")
+endif()
+
+# With a shared librtp, this also checks that the program finds the installed library. A
+# multi-configuration generator puts the program in a folder named after the configuration.
+if(CMAKE_HOST_WIN32)
+    set(ENV{PATH} "${INSTALL_DIR}/bin;$ENV{PATH}")
+endif()
+find_program(CONSUMER rtp_install_consumer
+    PATHS "${CONSUMER_BUILD_DIR}" "${CONSUMER_BUILD_DIR}/${CONFIG}"
+    NO_DEFAULT_PATH REQUIRED)
+execute_process(COMMAND "${CONSUMER}" RESULT_VARIABLE result ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Consumer failed (${result}):\n${error}")
 endif()

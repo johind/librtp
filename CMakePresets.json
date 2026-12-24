@@ -39,14 +39,6 @@
       }
     },
     {
-      "name": "release",
-      "displayName": "Release",
-      "binaryDir": "${sourceDir}/build/release",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
-      }
-    },
-    {
       "name": "fuzz",
       "displayName": "libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer",
       "binaryDir": "${sourceDir}/build/fuzz",
@@ -54,7 +46,8 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_COMPILER": "clang",
         "BUILD_TESTING": "OFF",
-        "RTP_BUILD_FUZZER": "ON"
+        "RTP_BUILD_FUZZER": "ON",
+        "RTP_ENABLE_SANITIZERS": "ON"
       },
       "condition": {
         "type": "notEquals",
@@ -66,7 +59,8 @@
   "buildPresets": [
     {
       "name": "dev",
-      "configurePreset": "dev"
+      "configurePreset": "dev",
+      "configuration": "Debug"
     },
     {
       "name": "sanitizer",
@@ -74,12 +68,8 @@
     },
     {
       "name": "shared",
-      "configurePreset": "shared"
-    },
-    {
-      "name": "release",
-      "configurePreset": "release",
-      "configuration": "Release"
+      "configurePreset": "shared",
+      "configuration": "Debug"
     },
     {
       "name": "fuzz",
@@ -90,6 +80,7 @@
     {
       "name": "dev",
       "configurePreset": "dev",
+      "configuration": "Debug",
       "output": {
         "outputOnFailure": true
       }
@@ -104,14 +95,7 @@
     {
       "name": "shared",
       "configurePreset": "shared",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "release",
-      "configurePreset": "release",
-      "configuration": "Release",
+      "configuration": "Debug",
       "output": {
         "outputOnFailure": true
       }

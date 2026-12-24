@@ -10,25 +10,20 @@ endforeach()
 
 project(librtp VERSION ${RTP_VERSION_MAJOR}.${RTP_VERSION_MINOR}.${RTP_VERSION_PATCH} LANGUAGES C)
 
+# Not passed on to consumers: the public header only needs C99.
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
-include(CheckCSourceCompiles)
 
 option(RTP_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
-option(RTP_BUILD_FUZZER "Build the parser fuzz target" OFF)
-# Consumers that add librtp as a subdirectory do not get these targets, whose names would
-# collide with their own.
-option(RTP_BUILD_DEVELOPER_TARGETS "Build the format, format-check, and static-analysis targets"
-       ${PROJECT_IS_TOP_LEVEL})
+option(RTP_BUILD_FUZZER "Build the libFuzzer target, which needs clang" OFF)
 
 add_library(rtp src/rtp.c)
 add_library(rtp::rtp ALIAS rtp)
 
-target_compile_features(rtp PUBLIC c_std_17)
 target_include_directories(rtp
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -50,16 +45,19 @@ endif()
 # consumer that adds librtp as a subdirectory.
 function(rtp_project_options target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /W4 $<$<BOOL:${PROJECT_IS_TOP_LEVEL}>:/WX>)
+        # C4204 and C4221 report initializers that C99 allows.
+        target_compile_options(${target} PRIVATE /W4 /wd4204 /wd4221
+                               $<$<BOOL:${PROJECT_IS_TOP_LEVEL}>:/WX>)
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion
-                               -Wsign-conversion -Wshadow
+                               -Wsign-conversion -Wshadow -Wundef
                                $<$<BOOL:${PROJECT_IS_TOP_LEVEL}>:-Werror>)
     endif()
 
-    # The fuzz build applies its own sanitizer flags.
-    if(RTP_ENABLE_SANITIZERS AND NOT RTP_BUILD_FUZZER AND CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    # By default, UndefinedBehaviorSanitizer only prints what it finds, and the test passes.
+    if(RTP_ENABLE_SANITIZERS)
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined
+                               -fno-sanitize-recover=all -fno-omit-frame-pointer)
         target_link_options(${target} PUBLIC -fsanitize=address,undefined)
     endif()
 endfunction()
@@ -78,6 +76,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
 
     add_executable(rtp_compile_cpp tests/compile_cpp.cpp)
     target_link_libraries(rtp_compile_cpp PRIVATE rtp)
+    rtp_project_options(rtp_compile_cpp)
     set_target_properties(rtp_compile_cpp PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON
                                                       CXX_EXTENSIONS OFF)
     add_test(NAME rtp_compile_cpp COMMAND rtp_compile_cpp)
@@ -88,6 +87,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
             -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
             -DCONFIG=$<CONFIG>
+            -DVERSION=${PROJECT_VERSION}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/install_consumer.cmake)
 
     # End-to-end tests against independent RTP implementations, run when those are installed.
@@ -121,24 +121,12 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
 endif()
 
 if(RTP_BUILD_FUZZER)
-    set(_rtp_saved_required_flags "${CMAKE_REQUIRED_FLAGS}")
-    set(CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} -fsanitize=fuzzer")
-    check_c_source_compiles(
-        "#include <stddef.h>\n#include <stdint.h>\nint LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) { (void)data; (void)size; return 0; }"
-        RTP_HAS_LIBFUZZER
-    )
-    set(CMAKE_REQUIRED_FLAGS "${_rtp_saved_required_flags}")
-
-    if(NOT RTP_HAS_LIBFUZZER)
-        message(FATAL_ERROR "RTP_BUILD_FUZZER needs a clang with libFuzzer")
-    endif()
-
-    add_executable(rtp_fuzz fuzz/fuzz_rtp.c)
-    target_link_libraries(rtp_fuzz PRIVATE rtp)
-    target_compile_options(rtp PRIVATE -fsanitize=fuzzer-no-link,address,undefined)
-    target_link_options(rtp PUBLIC -fsanitize=address,undefined)
-    target_compile_options(rtp_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
-    target_link_options(rtp_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+    # Its own copy of the library, because instrumented code only links into a fuzzer.
+    add_executable(rtp_fuzz fuzz/fuzz_rtp.c src/rtp.c)
+    target_include_directories(rtp_fuzz PRIVATE include)
+    rtp_project_options(rtp_fuzz)
+    target_compile_options(rtp_fuzz PRIVATE -fsanitize=fuzzer)
+    target_link_options(rtp_fuzz PRIVATE -fsanitize=fuzzer)
 endif()
 
 install(TARGETS rtp
@@ -149,27 +137,19 @@ install(TARGETS rtp
 )
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(EXPORT rtpTargets
-    FILE rtpTargets.cmake
+    FILE rtpConfig.cmake
     NAMESPACE rtp::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rtp
 )
 
-configure_package_config_file(
-    cmake/rtpConfig.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/rtpConfig.cmake
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rtp
-)
 write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/rtpConfigVersion.cmake
     COMPATIBILITY SameMinorVersion
 )
-install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/rtpConfig.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/rtpConfigVersion.cmake
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rtp
-)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/rtpConfigVersion.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rtp)
 
-if(RTP_BUILD_DEVELOPER_TARGETS)
+if(PROJECT_IS_TOP_LEVEL)
     file(GLOB_RECURSE RTP_FORMAT_FILES
         RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
         CONFIGURE_DEPENDS
