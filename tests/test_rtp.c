@@ -1053,7 +1053,7 @@ static void test_extension_reading_rules(void)
 
 static void test_extension_write_errors(void)
 {
-    static const uint8_t data[RTP_EXTENSION_TWO_BYTE_MAX_ELEMENT_SIZE + 1u];
+    static const uint8_t data[RTP_EXTENSION_TWO_BYTE_MAX_ELEMENT_SIZE + 1u] = {0};
     static const struct
     {
         uint16_t profile;
