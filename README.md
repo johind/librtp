@@ -1,7 +1,9 @@
 # librtp
 
-A small C17 library that parses and writes RTP packets (RFC 3550). One call handles one packet: it
-never allocates, keeps no state, and does no I/O, so it fits any socket code or thread model.
+A small C17 library that parses and writes RTP packets (RFC 3550) from C, C++, and Swift. It is made
+for applications that already have their own sockets, threads, and timing. Each call handles one
+packet in memory you provide. It never allocates, keeps no state, and does no I/O, so there is
+nothing to set up or lock.
 
 ```text
    ┌──────────────┬────────────┬──────────────────┬─────────────┬────────────┐
@@ -10,15 +12,19 @@ never allocates, keeps no state, and does no I/O, so it fits any socket code or 
    └──────────────┴────────────┴──────────────────┴─────────────┴────────────┘
 ```
 
-Sockets, reordering, jitter buffering, RTCP, SRTP, and SDP stay in your application.
+librtp handles everything around the payload and treats the payload itself as plain bytes, so it
+works with any codec or payload format. Sockets, reordering, jitter buffering, RTCP, SRTP, and SDP
+stay in your application.
 
-To see it carry real video, look at
-[jpegxs-stream-example](https://github.com/johind/jpegxs-stream-example), which streams JPEG XS up to
-2160p50 with librtp and [libjxsv](https://github.com/johind/libjxsv).
+For a complete sender and receiver, see
+[jpegxs-stream-example](https://github.com/johind/jpegxs-stream-example), which streams JPEG XS
+video up to 2160p50. librtp writes and parses its packets, and
+[libjxsv](https://github.com/johind/libjxsv) handles the JPEG XS payload inside them.
 
-## Add it to your project
+## Installation
 
-You need a C17 compiler to build librtp. Its header works from C99 and C++11 on.
+librtp is `src/rtp.c` and `include/rtp/rtp.h`, and needs only the C standard library. Building it
+takes a C17 compiler, but your own code can stay on C99 or C++11.
 
 With CMake 3.21 or newer:
 
@@ -29,10 +35,22 @@ FetchContent_MakeAvailable(librtp)
 target_link_libraries(your_app PRIVATE rtp::rtp)
 ```
 
-After `cmake --install`, `find_package(rtp 0.2 CONFIG REQUIRED)` provides the same target. With
-Swift Package Manager, depend on this repository and import `CRTP`.
+After `cmake --install`, `find_package(rtp 0.2 CONFIG REQUIRED)` provides the same target.
 
-## Parse a packet
+With Swift Package Manager, from Swift 6.0 on:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/johind/librtp.git", .upToNextMinor(from: "0.2.0"))
+],
+targets: [
+    .executableTarget(name: "YourApp", dependencies: [.product(name: "CRTP", package: "librtp")])
+]
+```
+
+Then `import CRTP` and call the same functions as in C.
+
+## Parsing
 
 ```c
 #include <rtp/rtp.h>
@@ -45,18 +63,17 @@ if (rtp_packet_parse(datagram, datagram_size, &view) == RTP_STATUS_OK)
 }
 ```
 
-The view points into `datagram`, so keep that buffer alive while you use it.
+Nothing is copied: the view points into `datagram`, so keep that buffer alive while you use it.
 
-librtp checks the packet's structure. Whether you expected its payload type and SSRC is for you to
-decide. Decrypt SRTP first.
+Datagrams can come straight from the network, because every length is checked before it is used.
+Decrypt SRTP first, and compare the SSRC and payload type with the ones you expect.
 
-If RTCP shares the port, sort it out before you parse: a datagram whose second byte is 192-223 is
-RTCP, as long as your RTP payload types stay out of 64-95 (RFC 5761 §4). `rtp_packet_parse` refuses
-only payload types 72-76, which SR, RR, SDES, BYE, and APP look like, with
-`RTP_STATUS_RESERVED_PAYLOAD_TYPE`. Newer RTCP packets, such as the feedback messages of RFC 4585,
-look like valid RTP to it.
+If RTCP shares the port, separate it before you parse: a second byte of 192-223 means RTCP, as long
+as your RTP payload types stay out of 64-95 (RFC 5761 §4). `rtp_packet_parse` refuses only payload
+types 72-76, which the basic RTCP packets look like, so newer ones, such as RFC 4585 feedback, can
+pass as RTP.
 
-## Write a packet
+## Writing
 
 ```c
 rtp_header header = {
@@ -75,7 +92,7 @@ if (rtp_packet_write(&header, payload, payload_size, datagram, sizeof(datagram),
 }
 ```
 
-This copies the payload. At high bitrates, write only the header and let the socket gather the two:
+To skip the payload copy at high bitrates, write only the header and let the socket gather the two:
 
 ```c
 uint8_t bytes[RTP_FIXED_HEADER_SIZE];
@@ -87,13 +104,10 @@ if (rtp_header_write(&header, bytes, sizeof(bytes), &header_size) == RTP_STATUS_
 }
 ```
 
-`rtp_header_size` tells you how much of a datagram the header takes, before you have a payload or
-extension to put in it. Use it to work out how much payload fits.
+To find out how much payload fits in a datagram, ask `rtp_header_size` how long the header will be.
+It needs the ID and size of each extension element, but not its data yet.
 
-Set `padding_size` to have `rtp_packet_write` pad the packet. Some payload formats, such as SMPTE
-ST 2110-20, define padding of their own inside the payload; that is payload to librtp.
-
-## Header extensions
+## Extensions
 
 Read RFC 8285 elements from a parsed packet:
 
@@ -106,8 +120,8 @@ while (rtp_packet_view_next_element(&view, &cursor, &element) == RTP_STATUS_OK)
 }
 ```
 
-The loop also ends at a malformed element or a profile other than RFC 8285's. If you need to know,
-check that the last status was `RTP_STATUS_NO_MORE_ELEMENTS`.
+The loop also ends at a malformed element or an unsupported extension profile. To tell these apart
+from the normal end, check that the last status was `RTP_STATUS_NO_MORE_ELEMENTS`.
 
 To write elements, put them in the header:
 
@@ -120,12 +134,15 @@ header.extension_elements = elements;
 header.extension_element_count = 1;
 ```
 
-Use `RTP_EXTENSION_PROFILE_ONE_BYTE` when every ID is at most 14 and every element holds 1-16 bytes,
-and `RTP_EXTENSION_PROFILE_TWO_BYTE` otherwise. For any other profile, or to forward an extension
-unchanged, set `extension_data` and `extension_size` instead.
+Use `RTP_EXTENSION_PROFILE_ONE_BYTE` when every ID is 1-14 and every element holds 1-16 bytes, and
+`RTP_EXTENSION_PROFILE_TWO_BYTE` otherwise. For any other profile, or when a relay forwards an
+extension unchanged, set `extension_data` and `extension_size` instead.
 
-[`include/rtp/rtp.h`](include/rtp/rtp.h) documents every function, field, and status. When a
-function returns an error, it has written nothing.
+## Reference
+
+[`include/rtp/rtp.h`](include/rtp/rtp.h) documents every function, field, and status, including
+`rtp_packet_view_csrc` for reading the CSRC list. A function that returns an error leaves its
+outputs unchanged.
 
 ## Standards
 
@@ -136,14 +153,15 @@ function returns an error, it has written nothing.
 | One-byte and two-byte extension elements | RFC 8285 §4 |
 | Reading cryptex extension profiles | RFC 9335 §5 |
 
-## Test
+## Testing
 
 ```sh
 make check
 ```
 
-This runs the unit tests and clang-tidy. With `ffmpeg` and `tshark` installed, it also exchanges
-packets with FFmpeg and has Wireshark dissect them. [AGENTS.md](AGENTS.md) covers contributing.
+This runs the unit tests, clang-format, and clang-tidy; `make test` runs only the tests. With
+`ffmpeg` and `tshark` installed, both also test librtp against FFmpeg and Wireshark. CI covers
+Linux, macOS, and Windows, with sanitizers and a fuzzer. [AGENTS.md](AGENTS.md) covers contributing.
 
 ## Status
 
